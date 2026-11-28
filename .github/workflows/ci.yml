@@ -33,7 +33,7 @@ jobs:
 
       - name: Run API tests
         working-directory: backend
-        run: pytest -q
+        run: PYTHONPATH=. pytest -q
 
   frontend:
     name: Frontend build
