@@ -2,65 +2,74 @@
 
 **Plataforma de gestão empresarial multiempresa para pequenos negócios angolanos.**
 
-O KwanzaFlow está a ser desenvolvido para apoiar a gestão diária de pequenos negócios em Angola, reunindo catálogo de produtos, controlo de stock, clientes, fornecedores e operações empresariais numa única plataforma.
+O KwanzaFlow reúne ferramentas para organizar empresas, utilizadores, produtos, inventário e contactos comerciais. A plataforma está a ser construída com uma API FastAPI e uma interface React, com suporte para várias empresas por utilizador e isolamento dos dados por empresa.
 
-> **Estado:** desenvolvimento activo. O backend já inclui autenticação, gestão de empresas, controlo de acesso por associação e módulos de inventário e contactos comerciais. A interface React ainda está numa fase inicial e não está totalmente integrada com a API multiempresa.
+> **Estado actual:** a fundação multiempresa, autenticação, gestão de produtos e interface principal integrada com a API estão implementadas. A API também disponibiliza operações de stock, clientes e fornecedores. Os módulos de vendas, despesas, relatórios e a interface dedicada a clientes, fornecedores e movimentos de stock continuam no roadmap. O projecto ainda está em desenvolvimento e não deve ser considerado pronto para produção.
 
-## Funcionalidades implementadas
+## Funcionalidades
 
-### Utilizadores e autenticação
-- Registo de utilizadores e início de sessão.
+### Autenticação e utilizadores
+- Registo e início de sessão.
 - Palavras-passe protegidas com Argon2.
-- Tokens de acesso JWT.
+- Autenticação por tokens JWT.
 - Validação de utilizadores activos.
-- Normalização e validação de endereços de email.
+- Sessão da interface mantida em `sessionStorage`.
 
-### Empresas e acesso multiempresa
-- Criação e listagem das empresas a que o utilizador pertence.
-- Um utilizador pode estar associado a várias empresas.
-- Associação inicial do criador como `owner`.
-- Funções disponíveis: `owner`, `admin`, `manager`, `employee` e `accountant`.
-- Verificação da associação activa e do estado da empresa antes do acesso aos recursos.
-- Consultas de produtos, stock, clientes e fornecedores limitadas à empresa indicada.
+### Empresas e arquitectura multiempresa
+- Criar e listar empresas associadas ao utilizador.
+- Associar um utilizador a várias empresas.
+- Atribuir automaticamente a função `owner` ao criador da empresa.
+- Funções suportadas: `owner`, `admin`, `manager`, `employee` e `accountant`.
+- Verificar a associação activa e as permissões antes de aceder aos recursos.
+- Isolar consultas e operações pelo identificador da empresa.
 
 ### Produtos e inventário
-- Criação e listagem de produtos por empresa.
-- SKU único dentro de cada empresa.
-- Validação de preço e quantidade.
-- Registo automático do movimento de stock inicial.
-- Movimentos de entrada e saída.
-- Histórico de movimentos com utilizador responsável e saldo anterior/posterior.
-- Bloqueio de saídas superiores ao stock disponível.
-- Protecção contra eliminação de produtos com histórico de movimentos.
+- Criar e listar produtos por empresa.
+- Gerar automaticamente um SKU único para cada produto.
+- Actualizar produtos através de `PATCH`, mantendo o SKU.
+- Validar preços e quantidades.
+- Registar o stock inicial como movimento de abertura.
+- Registar entradas e saídas de stock através da API.
+- Consultar o histórico de movimentos, incluindo o utilizador responsável e os saldos anterior e posterior.
+- Impedir saídas superiores ao stock disponível.
+- Impedir a eliminação de produtos com histórico de movimentos.
 
 ### Clientes e fornecedores
-- Registo e listagem por empresa.
-- NIF único por empresa, quando indicado.
-- Nome, telefone, email, endereço e pessoa de contacto.
-- Pesquisa por nome, NIF ou email.
-- Filtro por estado activo.
-- Paginação com limites definidos.
-- Actualização e desactivação de registos.
-- Controlo de permissões para criação e actualização.
+- Criar e listar clientes e fornecedores por empresa.
+- Validar a unicidade do NIF dentro de cada empresa, quando indicado.
+- Pesquisar por nome, NIF ou email.
+- Filtrar por estado activo e paginar resultados.
+- Actualizar e desactivar registos através da API.
+
+### Interface web actualmente integrada
+- Registo e início de sessão.
+- Criação e selecção de empresas.
+- Carregamento dos produtos da empresa seleccionada.
+- Criação e edição de produtos.
+- Painel com total de produtos, valor estimado em stock e indicador de stock baixo.
+- Formatação monetária em kwanzas (`AOA`).
+- Tratamento de erros de comunicação e respostas da API.
+
+> A interface já está ligada à API para autenticação, empresas e operações principais de produtos. As operações de stock, clientes e fornecedores estão disponíveis no backend, mas ainda não têm módulos completos na interface.
 
 ## Tecnologias
 
 | Área | Tecnologia |
 |---|---|
-| API | Python, FastAPI |
+| Backend/API | Python 3.12, FastAPI |
 | ORM | SQLAlchemy 2 |
 | Validação | Pydantic |
-| Autenticação | PyJWT (JWT) |
+| Autenticação | JWT (PyJWT) |
 | Hash de palavras-passe | pwdlib com Argon2 |
-| Base de dados local | SQLite |
-| Base de dados em Docker | PostgreSQL 16 |
+| Base de dados de desenvolvimento | SQLite |
+| Base de dados para ambiente com contentores | PostgreSQL 16 |
 | Migrações | Alembic |
 | Testes | Pytest e HTTPX |
-| Interface | React 18, TypeScript e Vite |
+| Frontend | React 18, TypeScript e Vite |
 | Ícones | Lucide React |
-| Ambiente de execução | Docker Compose |
+| Contentores | Docker Compose |
 
-## Estrutura principal
+## Estrutura do projecto
 
 ```text
 kwanzaflow/
@@ -80,6 +89,7 @@ kwanzaflow/
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
+│   │   └── lib/
 │   ├── Dockerfile
 │   └── package.json
 ├── docker-compose.yml
@@ -94,20 +104,22 @@ Para desenvolvimento local:
 - Node.js 20 ou superior.
 - Git.
 
-Para executar com contentores:
-- Docker Desktop ou Docker Engine.
+Para executar os serviços definidos no Compose:
+- Docker Engine ou Docker Desktop.
 - Docker Compose.
 
-## Configuração local
+## Instalação e execução local
 
-### 1. Obter o projecto
+### 1. Clonar o repositório
 
 ```bash
 git clone https://github.com/ortga777/kwanzaflow.git
 cd kwanzaflow
 ```
 
-### 2. Configurar o backend
+### 2. Preparar o backend
+
+A partir da raiz do projecto:
 
 ```bash
 cd backend
@@ -116,17 +128,17 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-No Windows PowerShell, a activação do ambiente virtual é:
+No Windows PowerShell, activa o ambiente virtual com:
 
 ```powershell
 .venv\Scripts\Activate.ps1
 ```
 
-O backend usa SQLite por omissão em desenvolvimento. A configuração pode ser feita através das variáveis de ambiente ou de um ficheiro `.env`.
+Por omissão, o backend utiliza SQLite e cria a base de dados local conforme a configuração da aplicação.
 
 ### 3. Aplicar migrações e iniciar a API
 
-A partir da pasta `backend/`:
+Ainda dentro de `backend/`:
 
 ```bash
 alembic upgrade head
@@ -135,10 +147,10 @@ uvicorn app.main:app --reload
 
 Endereços locais:
 - API: http://localhost:8000
-- Documentação interactiva: http://localhost:8000/docs
+- Documentação OpenAPI: http://localhost:8000/docs
 - Verificação de saúde: http://localhost:8000/health
 
-### 4. Iniciar a interface
+### 4. Preparar e iniciar o frontend
 
 Noutro terminal, a partir da raiz do projecto:
 
@@ -148,11 +160,13 @@ npm install
 npm run dev
 ```
 
-Interface local: http://localhost:5173
+Interface: http://localhost:5173
 
-> A interface actual é uma base visual inicial. A API já utiliza rotas autenticadas e organizadas por empresa; a integração completa da interface com autenticação e contexto multiempresa ainda está por concluir.
+A interface utiliza por omissão `http://localhost:8000/api/v1` como endereço da API. Para alterar esse endereço durante a compilação, define a variável `VITE_API_URL`.
 
-## Executar com Docker Compose
+## Docker Compose
+
+O repositório inclui uma configuração Compose para desenvolvimento com PostgreSQL, API e interface web.
 
 Na raiz do projecto:
 
@@ -160,18 +174,19 @@ Na raiz do projecto:
 cp .env.example .env
 ```
 
-Edita o ficheiro `.env` e define valores privados e fortes para `POSTGRES_PASSWORD` e `SECRET_KEY`. Confirma também que `DATABASE_URL` usa a mesma palavra-passe configurada para o PostgreSQL.
+Edita o ficheiro `.env` e define valores fortes e privados para `POSTGRES_PASSWORD` e `SECRET_KEY`. Mantém a mesma palavra-passe PostgreSQL na variável `DATABASE_URL`.
 
-Depois executa:
+Para iniciar os serviços:
 
 ```bash
 docker compose up --build
 ```
 
-Serviços:
+Serviços configurados:
+- PostgreSQL: porta interna 5432.
 - API: http://localhost:8000
-- Documentação: http://localhost:8000/docs
-- Interface: http://localhost:5173
+- Documentação da API: http://localhost:8000/docs
+- Interface Vite: http://localhost:5173
 
 Para parar os serviços:
 
@@ -179,11 +194,11 @@ Para parar os serviços:
 docker compose down
 ```
 
-Os dados do PostgreSQL são guardados no volume Docker `postgres_data`. Não uses credenciais de exemplo num ambiente público.
+Os dados do PostgreSQL são persistidos no volume `postgres_data`. A configuração actual do Compose destina-se a desenvolvimento: o frontend utiliza o servidor de desenvolvimento Vite e as migrações da base de dados não são executadas automaticamente. Esta configuração não constitui, por si só, um processo de implantação de produção.
 
 ## API
 
-O prefixo actual da API é `/api/v1`.
+O prefixo das rotas é `/api/v1`. As rotas protegidas exigem um token Bearer e uma associação activa à empresa correspondente.
 
 | Método | Endpoint | Descrição |
 |---|---|---|
@@ -194,15 +209,16 @@ O prefixo actual da API é `/api/v1`.
 | GET | `/api/v1/organizations` | Listar empresas do utilizador |
 | GET | `/api/v1/organizations/{organization_id}/products` | Listar produtos |
 | POST | `/api/v1/organizations/{organization_id}/products` | Criar produto |
+| PATCH | `/api/v1/organizations/{organization_id}/products/{product_id}` | Actualizar produto |
 | DELETE | `/api/v1/organizations/{organization_id}/products/{product_id}` | Eliminar produto, quando permitido |
-| POST | `/api/v1/organizations/{organization_id}/products/{product_id}/stock-movements` | Registar entrada ou saída |
+| POST | `/api/v1/organizations/{organization_id}/products/{product_id}/stock-movements` | Registar entrada ou saída de stock |
 | GET | `/api/v1/organizations/{organization_id}/products/{product_id}/stock-movements` | Consultar histórico de stock |
-| GET/POST | `/api/v1/organizations/{organization_id}/customers` | Consultar ou criar clientes |
+| GET / POST | `/api/v1/organizations/{organization_id}/customers` | Listar ou criar clientes |
 | PATCH | `/api/v1/organizations/{organization_id}/customers/{customer_id}` | Actualizar cliente |
-| GET/POST | `/api/v1/organizations/{organization_id}/suppliers` | Consultar ou criar fornecedores |
+| GET / POST | `/api/v1/organizations/{organization_id}/suppliers` | Listar ou criar fornecedores |
 | PATCH | `/api/v1/organizations/{organization_id}/suppliers/{supplier_id}` | Actualizar fornecedor |
 
-As rotas protegidas exigem um token Bearer obtido no início de sessão e uma associação activa à empresa. A documentação OpenAPI em `/docs` apresenta os contratos disponíveis.
+A documentação interactiva em `/docs` apresenta os contratos e parâmetros das rotas disponíveis.
 
 ## Testes e verificações
 
@@ -217,38 +233,43 @@ Verificações adicionais:
 ```bash
 python -m py_compile app/main.py
 alembic check
-git diff --check
 ```
 
-Os testes cobrem autenticação, isolamento entre empresas, permissões, inventário, movimentos de stock, clientes e fornecedores.
+Na versão actualmente registada no repositório, a suite do backend passou com **67 testes aprovados** e a compilação de produção do frontend com `npm run build` foi concluída com sucesso.
+
+Os testes cobrem autenticação, isolamento entre empresas, permissões, produtos, SKU automático, movimentos de stock, clientes e fornecedores.
 
 ## Roadmap
 
 - [x] Fundação da API e configuração do projecto
 - [x] Registo e autenticação de utilizadores
-- [x] Gestão de empresas e associações
+- [x] Gestão de empresas e associações multiempresa
 - [x] Autorização por empresa e função
-- [x] Gestão de produtos
-- [x] Movimentos e histórico de stock
-- [x] Gestão de clientes
-- [x] Gestão de fornecedores
-- [ ] Integração da interface com autenticação e API multiempresa
-- [ ] Vendas, documentos comerciais e ligação transaccional ao stock
+- [x] Gestão de produtos na API
+- [x] Criação, listagem e edição de produtos na interface
+- [x] Integração da interface com autenticação e contexto multiempresa
+- [x] Movimentos e histórico de stock na API
+- [x] Gestão de clientes na API
+- [x] Gestão de fornecedores na API
+- [ ] Interface para movimentos de stock
+- [ ] Interface para clientes e fornecedores
+- [ ] Vendas e documentos comerciais ligados ao stock
 - [ ] Despesas e gestão financeira
 - [ ] Relatórios e indicadores de negócio
 - [ ] Auditoria e reforço de segurança
-- [ ] Preparação operacional para produção
+- [ ] Preparação operacional e implantação de produção
 - [ ] Planos, subscrições e gestão SaaS
 
 ## Segurança
 
 - Define uma `SECRET_KEY` forte, privada e diferente em cada ambiente.
-- Em produção, configura `ENVIRONMENT=production` e não uses a chave de desenvolvimento.
+- Em produção, configura `ENVIRONMENT=production`; a aplicação rejeita a chave de desenvolvimento ou uma chave com menos de 32 caracteres.
 - Não publiques ficheiros `.env`, palavras-passe ou tokens.
-- Usa HTTPS e configura origens CORS específicas no ambiente público.
+- Configura origens CORS específicas para cada ambiente.
+- Utiliza HTTPS em ambientes públicos.
 - Mantém dependências e imagens de contentores actualizadas.
-- Executa testes e revê migrações antes de cada integração.
-- Não introduzas dados empresariais reais até os controlos e a operação de produção estarem devidamente validados.
+- Executa os testes e revê as migrações antes de integrar alterações.
+- Não introduzas dados empresariais reais até os controlos, backups, monitorização e operação de produção estarem devidamente validados.
 
 ## Licença
 
