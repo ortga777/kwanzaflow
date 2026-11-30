@@ -1,3 +1,6 @@
+import secrets
+
+
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select, update
@@ -12,6 +15,7 @@ from app.routers.auth import router as auth_router
 from app.schemas import (
     ProductCreate,
     ProductRead,
+    ProductUpdate,
     StockMovementCreate,
     StockMovementRead,
     CustomerCreate,
@@ -83,6 +87,7 @@ def create_product(
 
     product = Product(
         organization_id=organization_id,
+        sku=f"KF-{secrets.token_hex(16).upper()}",
         stock_quantity=0,
         **payload.model_dump(exclude={"stock_quantity"}),
     )
@@ -115,6 +120,60 @@ def create_product(
         raise HTTPException(
             status_code=409,
             detail="Já existe um produto com esse SKU nesta empresa.",
+        )
+
+    return product
+
+
+@app.patch(
+    f"{settings.api_v1_prefix}/organizations/{{organization_id}}/products/{{product_id}}",
+    response_model=ProductRead,
+)
+def update_product(
+    organization_id: int,
+    product_id: int,
+    payload: ProductUpdate,
+    membership: Membership = Depends(get_active_membership),
+    db: Session = Depends(get_db),
+):
+    if membership.role not in {"owner", "admin", "manager"}:
+        raise HTTPException(
+            status_code=403,
+            detail="Não tens permissão para atualizar produtos.",
+        )
+
+    product = db.scalar(
+        select(Product).where(
+            Product.id == product_id,
+            Product.organization_id == organization_id,
+        )
+    )
+
+    if product is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Produto não encontrado nesta empresa.",
+        )
+
+    changes = payload.model_dump(exclude_unset=True)
+
+    if not changes:
+        raise HTTPException(
+            status_code=400,
+            detail="Indica pelo menos um campo para atualizar.",
+        )
+
+    for field, value in changes.items():
+        setattr(product, field, value)
+
+    try:
+        db.commit()
+        db.refresh(product)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Não foi possível actualizar o produto devido a um conflito de dados.",
         )
 
     return product

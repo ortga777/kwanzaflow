@@ -9,3 +9,9 @@ node_modules/
 dist/
 .DS_Store
 *.db
+
+# TypeScript build cache
+*.tsbuildinfo
+
+# Local backups
+frontend/src/App.tsx.backup

@@ -1,3 +1,4 @@
+
 from datetime import datetime
 from decimal import Decimal
 from typing import Literal
@@ -39,7 +40,11 @@ class UserRead(BaseModel):
 
 class OrganizationCreate(BaseModel):
     name: str = Field(min_length=2, max_length=160)
-    slug: str = Field(min_length=3, max_length=100, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    slug: str = Field(
+        min_length=3,
+        max_length=100,
+        pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$",
+    )
     nif: str | None = Field(default=None, max_length=30)
 
     @field_validator("name")
@@ -74,8 +79,8 @@ class MembershipRead(BaseModel):
 
 
 class ProductCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=2, max_length=120)
-    sku: str | None = Field(default=None, max_length=60)
     price: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
     stock_quantity: int = Field(default=0, ge=0)
 
@@ -87,10 +92,34 @@ class ProductCreate(BaseModel):
             raise ValueError("O nome do produto é obrigatório.")
         return value
 
-    @field_validator("sku")
+
+class ProductUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    price: Decimal | None = Field(
+        default=None,
+        gt=0,
+        max_digits=12,
+        decimal_places=2,
+    )
+
+    @field_validator("name", mode="before")
     @classmethod
-    def normalize_sku(cls, value: str | None) -> str | None:
-        return value.strip().upper() or None if value is not None else None
+    def strip_name(cls, value: str | None) -> str | None:
+        if value is None:
+            raise ValueError("O nome do produto não pode ser null.")
+        if isinstance(value, str):
+            value = value.strip()
+            if not value:
+                raise ValueError("O nome do produto é obrigatório.")
+        return value
+
+    @field_validator("price", mode="before")
+    @classmethod
+    def validate_price_not_null(cls, value):
+        if value is None:
+            raise ValueError("O preço do produto não pode ser null.")
+        return value
 
 
 class ProductRead(BaseModel):
@@ -144,6 +173,7 @@ class StockMovementRead(BaseModel):
     stock_after: int
     notes: str | None
     created_at: datetime
+
 
 class BusinessPartyCreate(BaseModel):
     name: str = Field(min_length=2, max_length=160)

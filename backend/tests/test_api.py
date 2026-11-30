@@ -94,7 +94,6 @@ def create_product(
     client,
     headers,
     organization_id,
-    sku=None,
     stock_quantity=0,
 ):
     response = client.post(
@@ -102,7 +101,6 @@ def create_product(
         headers=headers,
         json={
             "name": "Arroz 5 kg",
-            "sku": sku or f"ARROZ-{uuid4().hex[:10]}",
             "price": "4500.00",
             "stock_quantity": stock_quantity,
         },
@@ -177,10 +175,10 @@ def test_products_are_isolated_between_organizations(client):
     organization_b = create_organization(client, headers_b, "Empresa B")
 
     product_a = create_product(
-        client, headers_a, organization_a["id"], "SKU-COMPARTILHADO"
+        client, headers_a, organization_a["id"]
     )
     product_b = create_product(
-        client, headers_b, organization_b["id"], "SKU-COMPARTILHADO"
+        client, headers_b, organization_b["id"]
     )
 
     listing_a = client.get(
@@ -197,6 +195,50 @@ def test_products_are_isolated_between_organizations(client):
 
     assert [item["id"] for item in listing_a.json()] == [product_a["id"]]
     assert [item["id"] for item in listing_b.json()] == [product_b["id"]]
+
+
+def test_product_sku_is_generated_unique_and_stable(client):
+    email = register_user(client)
+    headers = login_user(client, email)
+    organization = create_organization(client, headers)
+
+    first = create_product(client, headers, organization["id"])
+    second = create_product(client, headers, organization["id"])
+
+    first_sku = first["sku"]
+
+    assert first_sku.startswith("KF-")
+    assert len(first_sku) == 35
+    assert all(char in "0123456789ABCDEF" for char in first_sku[3:])
+    assert first_sku != second["sku"]
+
+    response = client.patch(
+        f"/api/v1/organizations/{organization['id']}/products/{first['id']}",
+        headers=headers,
+        json={"name": "Produto Atualizado"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["sku"] == first_sku
+
+
+def test_product_creation_rejects_manual_sku(client):
+    email = register_user(client)
+    headers = login_user(client, email)
+    organization = create_organization(client, headers)
+
+    response = client.post(
+        f"/api/v1/organizations/{organization['id']}/products",
+        headers=headers,
+        json={
+            "name": "Produto de Teste",
+            "price": "1500.00",
+            "stock_quantity": 10,
+            "sku": "SKU-MANUAL",
+        },
+    )
+
+    assert response.status_code == 422
 
 
 def test_user_cannot_delete_product_from_another_organization(client):
@@ -292,7 +334,6 @@ def test_product_creation_permissions(client, role, expected_status):
         headers=headers,
         json={
             "name": "Produto de Teste",
-            "sku": f"SKU-{uuid4().hex[:10]}",
             "price": 1500,
             "stock_quantity": 10,
         },
@@ -887,3 +928,149 @@ def test_business_party_empty_update_is_rejected(client, party_type):
 def test_business_party_listing_requires_authentication(client):
     response = client.get("/api/v1/organizations/1/customers")
     assert response.status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("role", "expected_status"),
+    [
+        ("owner", 200),
+        ("admin", 200),
+        ("manager", 200),
+        ("employee", 403),
+        ("accountant", 403),
+    ],
+)
+def test_product_update_permissions(client, role, expected_status):
+    owner_email = register_user(client)
+    owner_headers = login_user(client, owner_email)
+    organization = create_organization(client, owner_headers)
+
+    product = create_product(client, owner_headers, organization["id"])
+
+    if role == "owner":
+        headers = owner_headers
+    else:
+        member_email = register_user(client)
+        headers = login_user(client, member_email)
+        add_membership(client, member_email, organization["id"], role)
+
+    response = client.patch(
+        f"/api/v1/organizations/{organization['id']}/products/{product['id']}",
+        headers=headers,
+        json={"name": "Arroz Atualizado", "price": "5000.00"},
+    )
+
+    assert response.status_code == expected_status, response.text
+
+    if expected_status == 200:
+        assert response.json()["name"] == "Arroz Atualizado"
+        assert response.json()["price"] == "5000.00"
+
+
+def test_product_cannot_be_updated_from_another_organization(client):
+    email_a = register_user(client)
+    headers_a = login_user(client, email_a)
+    organization_a = create_organization(client, headers_a, "Empresa A")
+
+    email_b = register_user(client)
+    headers_b = login_user(client, email_b)
+    organization_b = create_organization(client, headers_b, "Empresa B")
+
+    product = create_product(client, headers_a, organization_a["id"])
+
+    response = client.patch(
+        f"/api/v1/organizations/{organization_b['id']}/products/{product['id']}",
+        headers=headers_b,
+        json={"name": "Tentativa de Alteração"},
+    )
+
+    assert response.status_code == 404
+
+
+def test_product_update_rejects_manual_sku(client):
+    email = register_user(client)
+    headers = login_user(client, email)
+    organization = create_organization(client, headers)
+
+    product = create_product(client, headers, organization["id"])
+
+    response = client.patch(
+        f"/api/v1/organizations/{organization['id']}/products/{product['id']}",
+        headers=headers,
+        json={"name": "Produto actualizado", "sku": "SKU-MANUAL"},
+    )
+
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"name": None},
+        {"price": None},
+    ],
+)
+def test_product_update_rejects_null_values(client, payload):
+    email = register_user(client)
+    headers = login_user(client, email)
+    organization = create_organization(client, headers)
+    product = create_product(client, headers, organization["id"])
+
+    response = client.patch(
+        f"/api/v1/organizations/{organization['id']}/products/{product['id']}",
+        headers=headers,
+        json=payload,
+    )
+
+    assert response.status_code == 422
+
+
+def test_product_empty_update_is_rejected(client):
+    email = register_user(client)
+    headers = login_user(client, email)
+    organization = create_organization(client, headers)
+    product = create_product(client, headers, organization["id"])
+
+    response = client.patch(
+        f"/api/v1/organizations/{organization['id']}/products/{product['id']}",
+        headers=headers,
+        json={},
+    )
+
+    assert response.status_code == 400
+
+
+def test_product_update_does_not_change_stock_or_movement_history(client):
+    email = register_user(client)
+    headers = login_user(client, email)
+    organization = create_organization(client, headers)
+
+    product = create_product(
+        client,
+        headers,
+        organization["id"],
+        stock_quantity=12,
+    )
+
+    update_response = client.patch(
+        f"/api/v1/organizations/{organization['id']}/products/{product['id']}",
+        headers=headers,
+        json={
+            "name": "Arroz Atualizado",
+            "price": "5200.00",
+        },
+    )
+
+    assert update_response.status_code == 200, update_response.text
+    assert update_response.json()["stock_quantity"] == 12
+
+    history_response = client.get(
+        f"/api/v1/organizations/{organization['id']}/products/{product['id']}/stock-movements",
+        headers=headers,
+    )
+
+    assert history_response.status_code == 200
+    movements = history_response.json()
+    assert len(movements) == 1
+    assert movements[0]["movement_type"] == "opening"
+    assert movements[0]["quantity"] == 12
