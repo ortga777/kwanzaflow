@@ -118,3 +118,29 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: UserRead
+
+
+class StockMovementCreate(BaseModel):
+    movement_type: Literal["entry", "exit"]
+    quantity: int = Field(gt=0)
+    notes: str | None = Field(default=None, max_length=500)
+
+    @field_validator("notes")
+    @classmethod
+    def normalize_notes(cls, value: str | None) -> str | None:
+        return value.strip() or None if value is not None else None
+
+
+class StockMovementRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    organization_id: int
+    product_id: int
+    user_id: int
+    movement_type: Literal["entry", "exit", "opening"]
+    quantity: int
+    stock_before: int
+    stock_after: int
+    notes: str | None
+    created_at: datetime

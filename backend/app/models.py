@@ -33,6 +33,7 @@ class User(Base):
     memberships: Mapped[list["Membership"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
+    stock_movements: Mapped[list["StockMovement"]] = relationship(back_populates="user")
 
 
 class Organization(Base):
@@ -49,6 +50,7 @@ class Organization(Base):
         back_populates="organization", cascade="all, delete-orphan"
     )
     products: Mapped[list["Product"]] = relationship(back_populates="organization")
+    stock_movements: Mapped[list["StockMovement"]] = relationship(back_populates="organization")
 
 
 class Membership(Base):
@@ -97,3 +99,54 @@ class Product(Base):
     )
 
     organization: Mapped["Organization | None"] = relationship(back_populates="products")
+    stock_movements: Mapped[list["StockMovement"]] = relationship(back_populates="product")
+
+
+class StockMovement(Base):
+    __tablename__ = "stock_movements"
+    __table_args__ = (
+        CheckConstraint(
+            "movement_type IN ('entry', 'exit', 'opening')",
+            name="ck_stock_movement_valid_type",
+        ),
+        CheckConstraint("quantity > 0", name="ck_stock_movement_positive_quantity"),
+        CheckConstraint(
+            "stock_before >= 0 AND stock_after >= 0",
+            name="ck_stock_movement_nonnegative_stock",
+        ),
+        CheckConstraint(
+            "(movement_type = 'entry' AND stock_after = stock_before + quantity) "
+            "OR (movement_type = 'exit' AND stock_after = stock_before - quantity) "
+            "OR (movement_type = 'opening' AND stock_before = 0 AND stock_after = quantity)",
+            name="ck_stock_movement_balance_consistency",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    organization_id: Mapped[int] = mapped_column(
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    product_id: Mapped[int] = mapped_column(
+        ForeignKey("products.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    movement_type: Mapped[str] = mapped_column(String(10), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    stock_before: Mapped[int] = mapped_column(Integer, nullable=False)
+    stock_after: Mapped[int] = mapped_column(Integer, nullable=False)
+    notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+    organization: Mapped["Organization"] = relationship(back_populates="stock_movements")
+    product: Mapped["Product"] = relationship(back_populates="stock_movements")
+    user: Mapped["User"] = relationship(back_populates="stock_movements")

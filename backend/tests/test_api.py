@@ -90,7 +90,13 @@ def create_organization(client, headers, name="Empresa de Teste"):
     return response.json()
 
 
-def create_product(client, headers, organization_id, sku=None):
+def create_product(
+    client,
+    headers,
+    organization_id,
+    sku=None,
+    stock_quantity=0,
+):
     response = client.post(
         f"/api/v1/organizations/{organization_id}/products",
         headers=headers,
@@ -98,7 +104,7 @@ def create_product(client, headers, organization_id, sku=None):
             "name": "Arroz 5 kg",
             "sku": sku or f"ARROZ-{uuid4().hex[:10]}",
             "price": "4500.00",
-            "stock_quantity": 12,
+            "stock_quantity": stock_quantity,
         },
     )
 
@@ -404,3 +410,275 @@ def test_inactive_organization_cannot_be_accessed(client):
         headers=headers,
     )
     assert response.status_code == 403
+
+
+def test_initial_stock_creates_opening_movement(client):
+    email = register_user(client)
+    headers = login_user(client, email)
+    organization = create_organization(client, headers)
+
+    product = create_product(
+        client,
+        headers,
+        organization["id"],
+        stock_quantity=12,
+    )
+
+    response = client.get(
+        f"/api/v1/organizations/{organization['id']}/products/{product['id']}/stock-movements",
+        headers=headers,
+    )
+
+    assert response.status_code == 200, response.text
+    movements = response.json()
+
+    assert len(movements) == 1
+    assert movements[0]["movement_type"] == "opening"
+    assert movements[0]["quantity"] == 12
+    assert movements[0]["stock_before"] == 0
+    assert movements[0]["stock_after"] == 12
+    from sqlalchemy import select
+    from app.models import User
+
+    SessionFactory = client.app.state.testing_session_local
+    with SessionFactory() as db:
+        user = db.scalar(select(User).where(User.email == email))
+
+    assert user is not None
+    assert movements[0]["user_id"] == user.id
+
+
+def test_stock_entry_and_exit_update_balance(client):
+    email = register_user(client)
+    headers = login_user(client, email)
+    organization = create_organization(client, headers)
+
+    product = create_product(
+        client,
+        headers,
+        organization["id"],
+        stock_quantity=10,
+    )
+
+    movement_url = (
+        f"/api/v1/organizations/{organization['id']}"
+        f"/products/{product['id']}/stock-movements"
+    )
+
+    entry = client.post(
+        movement_url,
+        headers=headers,
+        json={
+            "movement_type": "entry",
+            "quantity": 5,
+            "notes": "Reposição de stock",
+        },
+    )
+
+    assert entry.status_code == 201, entry.text
+    assert entry.json()["stock_before"] == 10
+    assert entry.json()["stock_after"] == 15
+
+    exit_response = client.post(
+        movement_url,
+        headers=headers,
+        json={
+            "movement_type": "exit",
+            "quantity": 3,
+            "notes": "Venda",
+        },
+    )
+
+    assert exit_response.status_code == 201, exit_response.text
+    assert exit_response.json()["stock_before"] == 15
+    assert exit_response.json()["stock_after"] == 12
+
+    products = client.get(
+        f"/api/v1/organizations/{organization['id']}/products",
+        headers=headers,
+    )
+
+    assert products.status_code == 200
+    saved_product = next(
+        item for item in products.json()
+        if item["id"] == product["id"]
+    )
+    assert saved_product["stock_quantity"] == 12
+
+    history = client.get(movement_url, headers=headers)
+
+    assert history.status_code == 200
+    movements = history.json()
+
+    assert len(movements) == 3
+    assert {item["movement_type"] for item in movements} == {
+        "opening", "entry", "exit"
+    }
+
+
+def test_stock_exit_cannot_make_balance_negative(client):
+    email = register_user(client)
+    headers = login_user(client, email)
+    organization = create_organization(client, headers)
+
+    product = create_product(
+        client,
+        headers,
+        organization["id"],
+        stock_quantity=10,
+    )
+
+    movement_url = (
+        f"/api/v1/organizations/{organization['id']}"
+        f"/products/{product['id']}/stock-movements"
+    )
+
+    response = client.post(
+        movement_url,
+        headers=headers,
+        json={
+            "movement_type": "exit",
+            "quantity": 11,
+        },
+    )
+
+    assert response.status_code == 409
+
+    products = client.get(
+        f"/api/v1/organizations/{organization['id']}/products",
+        headers=headers,
+    )
+
+    saved_product = products.json()[0]
+    assert saved_product["stock_quantity"] == 10
+
+    history = client.get(movement_url, headers=headers)
+
+    assert history.status_code == 200
+    assert len(history.json()) == 1
+    assert history.json()[0]["movement_type"] == "opening"
+
+
+@pytest.mark.parametrize(
+    ("role", "expected_status"),
+    [
+        ("owner", 201),
+        ("admin", 201),
+        ("manager", 201),
+        ("employee", 201),
+        ("accountant", 403),
+    ],
+)
+def test_stock_movement_permissions(client, role, expected_status):
+    owner_email = register_user(client)
+    owner_headers = login_user(client, owner_email)
+    organization = create_organization(client, owner_headers)
+
+    product = create_product(
+        client,
+        owner_headers,
+        organization["id"],
+        stock_quantity=10,
+    )
+
+    if role == "owner":
+        headers = owner_headers
+    else:
+        member_email = register_user(client)
+        headers = login_user(client, member_email)
+        add_membership(
+            client, member_email, organization["id"], role
+        )
+
+    movement_url = (
+        f"/api/v1/organizations/{organization['id']}"
+        f"/products/{product['id']}/stock-movements"
+    )
+
+    response = client.post(
+        movement_url,
+        headers=headers,
+        json={
+            "movement_type": "entry",
+            "quantity": 2,
+        },
+    )
+
+    assert response.status_code == expected_status, response.text
+
+    history = client.get(movement_url, headers=headers)
+    assert history.status_code == 200
+
+    if role == "accountant":
+        assert len(history.json()) == 1
+    else:
+        assert len(history.json()) == 2
+
+
+def test_stock_movements_are_isolated_between_organizations(client):
+    email_a = register_user(client)
+    headers_a = login_user(client, email_a)
+    organization_a = create_organization(client, headers_a, "Empresa Stock A")
+
+    email_b = register_user(client)
+    headers_b = login_user(client, email_b)
+    organization_b = create_organization(client, headers_b, "Empresa Stock B")
+
+    product_a = create_product(
+        client, headers_a, organization_a["id"], stock_quantity=10
+    )
+
+    movement_url_b = (
+        f"/api/v1/organizations/{organization_b['id']}"
+        f"/products/{product_a['id']}/stock-movements"
+    )
+
+    history = client.get(movement_url_b, headers=headers_b)
+    assert history.status_code == 404
+
+    movement = client.post(
+        movement_url_b,
+        headers=headers_b,
+        json={
+            "movement_type": "entry",
+            "quantity": 5,
+        },
+    )
+    assert movement.status_code == 404
+
+    products = client.get(
+        f"/api/v1/organizations/{organization_a['id']}/products",
+        headers=headers_a,
+    )
+
+    assert products.status_code == 200
+    assert products.json()[0]["stock_quantity"] == 10
+
+
+def test_product_with_stock_history_cannot_be_deleted(client):
+    email = register_user(client)
+    headers = login_user(client, email)
+    organization = create_organization(client, headers)
+
+    product = create_product(
+        client,
+        headers,
+        organization["id"],
+        stock_quantity=10,
+    )
+
+    response = client.delete(
+        f"/api/v1/organizations/{organization['id']}/products/{product['id']}",
+        headers=headers,
+    )
+
+    assert response.status_code == 409
+
+    products = client.get(
+        f"/api/v1/organizations/{organization['id']}/products",
+        headers=headers,
+    )
+
+    assert products.status_code == 200
+    assert len(products.json()) == 1
+    assert products.json()[0]["id"] == product["id"]
