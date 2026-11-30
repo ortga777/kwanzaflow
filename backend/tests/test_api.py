@@ -682,3 +682,208 @@ def test_product_with_stock_history_cannot_be_deleted(client):
     assert products.status_code == 200
     assert len(products.json()) == 1
     assert products.json()[0]["id"] == product["id"]
+
+
+def create_business_party(client, headers, organization_id, party_type="customers", **overrides):
+    payload = {
+        "name": "Comercial Luanda",
+        "nif": f"541{uuid4().hex[:9]}",
+        "phone": "+244923000000",
+        "email": f"{uuid4().hex}@example.com",
+        "address": "Luanda",
+        "contact_person": "Responsável Comercial",
+    }
+    payload.update(overrides)
+
+    response = client.post(
+        f"/api/v1/organizations/{organization_id}/{party_type}",
+        headers=headers,
+        json=payload,
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+@pytest.mark.parametrize("party_type", ["customers", "suppliers"])
+def test_business_party_creation_and_listing(client, party_type):
+    email = register_user(client)
+    headers = login_user(client, email)
+    organization = create_organization(client, headers)
+
+    party = create_business_party(
+        client, headers, organization["id"], party_type
+    )
+
+    response = client.get(
+        f"/api/v1/organizations/{organization['id']}/{party_type}",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+    assert response.json()[0]["id"] == party["id"]
+    assert response.json()[0]["organization_id"] == organization["id"]
+
+
+@pytest.mark.parametrize("party_type", ["customers", "suppliers"])
+def test_business_party_search_and_active_filter(client, party_type):
+    email = register_user(client)
+    headers = login_user(client, email)
+    organization = create_organization(client, headers)
+
+    party = create_business_party(
+        client,
+        headers,
+        organization["id"],
+        party_type,
+        name="Fornecedor Especial",
+    )
+
+    search_response = client.get(
+        f"/api/v1/organizations/{organization['id']}/{party_type}",
+        params={"search": "Especial"},
+        headers=headers,
+    )
+    assert search_response.status_code == 200
+    assert [item["id"] for item in search_response.json()] == [party["id"]]
+
+    inactive_response = client.get(
+        f"/api/v1/organizations/{organization['id']}/{party_type}",
+        params={"is_active": "false"},
+        headers=headers,
+    )
+    assert inactive_response.status_code == 200
+    assert inactive_response.json() == []
+
+
+@pytest.mark.parametrize("party_type", ["customers", "suppliers"])
+@pytest.mark.parametrize(
+    ("role", "expected_status"),
+    [
+        ("owner", 201),
+        ("admin", 201),
+        ("manager", 201),
+        ("employee", 403),
+        ("accountant", 403),
+    ],
+)
+def test_business_party_creation_permissions(
+    client, party_type, role, expected_status
+):
+    owner_email = register_user(client)
+    owner_headers = login_user(client, owner_email)
+    organization = create_organization(client, owner_headers)
+
+    if role == "owner":
+        headers = owner_headers
+    else:
+        member_email = register_user(client)
+        headers = login_user(client, member_email)
+        add_membership(client, member_email, organization["id"], role)
+
+    response = client.post(
+        f"/api/v1/organizations/{organization['id']}/{party_type}",
+        headers=headers,
+        json={"name": "Registo de Teste"},
+    )
+
+    assert response.status_code == expected_status, response.text
+
+
+@pytest.mark.parametrize("party_type", ["customers", "suppliers"])
+def test_duplicate_business_party_nif_is_rejected(client, party_type):
+    email = register_user(client)
+    headers = login_user(client, email)
+    organization = create_organization(client, headers)
+
+    create_business_party(
+        client,
+        headers,
+        organization["id"],
+        party_type,
+        nif="500123456",
+    )
+
+    response = client.post(
+        f"/api/v1/organizations/{organization['id']}/{party_type}",
+        headers=headers,
+        json={
+            "name": "Outro Registo",
+            "nif": "500123456",
+        },
+    )
+
+    assert response.status_code == 409
+
+
+@pytest.mark.parametrize("party_type", ["customers", "suppliers"])
+def test_business_party_can_be_updated_and_deactivated(client, party_type):
+    email = register_user(client)
+    headers = login_user(client, email)
+    organization = create_organization(client, headers)
+
+    party = create_business_party(
+        client, headers, organization["id"], party_type
+    )
+
+    response = client.patch(
+        f"/api/v1/organizations/{organization['id']}/{party_type}/{party['id']}",
+        headers=headers,
+        json={
+            "name": "Nome Atualizado",
+            "is_active": False,
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["name"] == "Nome Atualizado"
+    assert response.json()["is_active"] is False
+
+
+@pytest.mark.parametrize("party_type", ["customers", "suppliers"])
+def test_business_party_cannot_be_updated_from_another_organization(
+    client, party_type
+):
+    email_a = register_user(client)
+    headers_a = login_user(client, email_a)
+    organization_a = create_organization(client, headers_a, "Empresa A")
+
+    email_b = register_user(client)
+    headers_b = login_user(client, email_b)
+    organization_b = create_organization(client, headers_b, "Empresa B")
+
+    party = create_business_party(
+        client, headers_a, organization_a["id"], party_type
+    )
+
+    response = client.patch(
+        f"/api/v1/organizations/{organization_b['id']}/{party_type}/{party['id']}",
+        headers=headers_b,
+        json={"name": "Tentativa de Alteração"},
+    )
+
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize("party_type", ["customers", "suppliers"])
+def test_business_party_empty_update_is_rejected(client, party_type):
+    email = register_user(client)
+    headers = login_user(client, email)
+    organization = create_organization(client, headers)
+
+    party = create_business_party(
+        client, headers, organization["id"], party_type
+    )
+
+    response = client.patch(
+        f"/api/v1/organizations/{organization['id']}/{party_type}/{party['id']}",
+        headers=headers,
+        json={},
+    )
+
+    assert response.status_code == 400
+
+
+def test_business_party_listing_requires_authentication(client):
+    response = client.get("/api/v1/organizations/1/customers")
+    assert response.status_code == 401

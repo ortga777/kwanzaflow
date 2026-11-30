@@ -144,3 +144,98 @@ class StockMovementRead(BaseModel):
     stock_after: int
     notes: str | None
     created_at: datetime
+
+class BusinessPartyCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    nif: str | None = Field(default=None, max_length=30)
+    phone: str | None = Field(default=None, max_length=40)
+    email: EmailStr | None = None
+    address: str | None = Field(default=None, max_length=300)
+    contact_person: str | None = Field(default=None, max_length=160)
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("O nome é obrigatório.")
+        return value
+
+    @field_validator(
+        "nif", "phone", "email", "address", "contact_person",
+        mode="before",
+    )
+    @classmethod
+    def normalize_optional_fields(cls, value):
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
+
+class BusinessPartyUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=160)
+    nif: str | None = Field(default=None, max_length=30)
+    phone: str | None = Field(default=None, max_length=40)
+    email: EmailStr | None = None
+    address: str | None = Field(default=None, max_length=300)
+    contact_person: str | None = Field(default=None, max_length=160)
+    is_active: bool | None = None
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: str | None) -> str | None:
+        if value is None:
+            raise ValueError("O nome não pode ser nulo.")
+        value = value.strip()
+        if not value:
+            raise ValueError("O nome é obrigatório.")
+        return value
+
+    @field_validator(
+        "nif", "phone", "email", "address", "contact_person",
+        mode="before",
+    )
+    @classmethod
+    def normalize_optional_fields(cls, value):
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
+
+class BusinessPartyRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    organization_id: int
+    name: str
+    nif: str | None
+    phone: str | None
+    email: EmailStr | None
+    address: str | None
+    contact_person: str | None
+    is_active: bool
+    created_at: datetime
+
+
+class CustomerCreate(BusinessPartyCreate):
+    pass
+
+
+class CustomerUpdate(BusinessPartyUpdate):
+    pass
+
+
+class CustomerRead(BusinessPartyRead):
+    pass
+
+
+class SupplierCreate(BusinessPartyCreate):
+    pass
+
+
+class SupplierUpdate(BusinessPartyUpdate):
+    pass
+
+
+class SupplierRead(BusinessPartyRead):
+    pass

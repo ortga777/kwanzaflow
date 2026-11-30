@@ -51,6 +51,8 @@ class Organization(Base):
     )
     products: Mapped[list["Product"]] = relationship(back_populates="organization")
     stock_movements: Mapped[list["StockMovement"]] = relationship(back_populates="organization")
+    customers: Mapped[list["Customer"]] = relationship(back_populates="organization")
+    suppliers: Mapped[list["Supplier"]] = relationship(back_populates="organization")
 
 
 class Membership(Base):
@@ -85,7 +87,7 @@ class Product(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
-    organization_id: Mapped[int | None] = mapped_column(
+    organization_id: Mapped[int] = mapped_column(
         ForeignKey("organizations.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
@@ -98,7 +100,7 @@ class Product(Base):
         DateTime(timezone=True), default=utc_now, nullable=False
     )
 
-    organization: Mapped["Organization | None"] = relationship(back_populates="products")
+    organization: Mapped["Organization"] = relationship(back_populates="products")
     stock_movements: Mapped[list["StockMovement"]] = relationship(back_populates="product")
 
 
@@ -150,3 +152,56 @@ class StockMovement(Base):
     organization: Mapped["Organization"] = relationship(back_populates="stock_movements")
     product: Mapped["Product"] = relationship(back_populates="stock_movements")
     user: Mapped["User"] = relationship(back_populates="stock_movements")
+
+
+
+class Customer(Base):
+    __tablename__ = "customers"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "nif", name="uq_customer_organization_nif"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    organization_id: Mapped[int] = mapped_column(
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(160), nullable=False, index=True)
+    nif: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    address: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    contact_person: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+    organization: Mapped["Organization"] = relationship(back_populates="customers")
+
+
+class Supplier(Base):
+    __tablename__ = "suppliers"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "nif", name="uq_supplier_organization_nif"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    organization_id: Mapped[int] = mapped_column(
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(160), nullable=False, index=True)
+    nif: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    address: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    contact_person: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+    organization: Mapped["Organization"] = relationship(back_populates="suppliers")

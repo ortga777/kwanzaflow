@@ -7,13 +7,19 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.dependencies import get_active_membership, get_current_user
 from app.db import get_db
-from app.models import Membership, Product, StockMovement, User
+from app.models import Customer, Membership, Product, StockMovement, Supplier, User
 from app.routers.auth import router as auth_router
 from app.schemas import (
     ProductCreate,
     ProductRead,
     StockMovementCreate,
     StockMovementRead,
+    CustomerCreate,
+    CustomerRead,
+    CustomerUpdate,
+    SupplierCreate,
+    SupplierRead,
+    SupplierUpdate,
 )
 
 
@@ -27,7 +33,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "DELETE"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
 
@@ -294,3 +300,263 @@ def delete_product(
     db.delete(product)
     db.commit()
     return None
+
+
+def list_business_parties(
+    model,
+    organization_id: int,
+    db: Session,
+    skip: int,
+    limit: int,
+    search: str | None,
+    is_active: bool | None,
+):
+    if skip < 0 or not 1 <= limit <= 100:
+        raise HTTPException(
+            status_code=422,
+            detail="A paginação é inválida. skip deve ser >= 0 e limit entre 1 e 100.",
+        )
+
+    query = select(model).where(
+        model.organization_id == organization_id
+    )
+
+    if is_active is not None:
+        query = query.where(model.is_active == is_active)
+
+    if search and search.strip():
+        term = f"%{search.strip()}%"
+        query = query.where(
+            model.name.ilike(term)
+            | model.nif.ilike(term)
+            | model.email.ilike(term)
+        )
+
+    query = (
+        query
+        .order_by(model.name.asc(), model.id.asc())
+        .offset(skip)
+        .limit(limit)
+    )
+
+    return db.scalars(query).all()
+
+
+@app.get(
+    f"{settings.api_v1_prefix}/organizations/{{organization_id}}/customers",
+    response_model=list[CustomerRead],
+)
+def list_customers(
+    organization_id: int,
+    skip: int = 0,
+    limit: int = 50,
+    search: str | None = None,
+    is_active: bool | None = None,
+    membership: Membership = Depends(get_active_membership),
+    db: Session = Depends(get_db),
+):
+    return list_business_parties(
+        Customer,
+        organization_id,
+        db,
+        skip,
+        limit,
+        search,
+        is_active,
+    )
+
+
+@app.get(
+    f"{settings.api_v1_prefix}/organizations/{{organization_id}}/suppliers",
+    response_model=list[SupplierRead],
+)
+def list_suppliers(
+    organization_id: int,
+    skip: int = 0,
+    limit: int = 50,
+    search: str | None = None,
+    is_active: bool | None = None,
+    membership: Membership = Depends(get_active_membership),
+    db: Session = Depends(get_db),
+):
+    return list_business_parties(
+        Supplier,
+        organization_id,
+        db,
+        skip,
+        limit,
+        search,
+        is_active,
+    )
+
+
+def create_business_party(
+    model,
+    payload,
+    organization_id: int,
+    membership: Membership,
+    db: Session,
+):
+    if membership.role not in {"owner", "admin", "manager"}:
+        raise HTTPException(
+            status_code=403,
+            detail="Não tens permissão para registar clientes ou fornecedores.",
+        )
+
+    party = model(
+        organization_id=organization_id,
+        **payload.model_dump(),
+    )
+
+    db.add(party)
+
+    try:
+        db.commit()
+        db.refresh(party)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Já existe um registo com esse NIF nesta empresa.",
+        )
+
+    return party
+
+
+@app.post(
+    f"{settings.api_v1_prefix}/organizations/{{organization_id}}/customers",
+    response_model=CustomerRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_customer(
+    organization_id: int,
+    payload: CustomerCreate,
+    membership: Membership = Depends(get_active_membership),
+    db: Session = Depends(get_db),
+):
+    return create_business_party(
+        Customer,
+        payload,
+        organization_id,
+        membership,
+        db,
+    )
+
+
+@app.post(
+    f"{settings.api_v1_prefix}/organizations/{{organization_id}}/suppliers",
+    response_model=SupplierRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_supplier(
+    organization_id: int,
+    payload: SupplierCreate,
+    membership: Membership = Depends(get_active_membership),
+    db: Session = Depends(get_db),
+):
+    return create_business_party(
+        Supplier,
+        payload,
+        organization_id,
+        membership,
+        db,
+    )
+
+
+def update_business_party(
+    model,
+    party_id: int,
+    organization_id: int,
+    payload,
+    membership: Membership,
+    db: Session,
+):
+    if membership.role not in {"owner", "admin", "manager"}:
+        raise HTTPException(
+            status_code=403,
+            detail="Não tens permissão para atualizar este registo.",
+        )
+
+    party = db.scalar(
+        select(model).where(
+            model.id == party_id,
+            model.organization_id == organization_id,
+        )
+    )
+
+    if party is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Registo não encontrado nesta empresa.",
+        )
+
+    changes = payload.model_dump(exclude_unset=True)
+
+    if not changes:
+        raise HTTPException(
+            status_code=400,
+            detail="Indica pelo menos um campo para atualizar.",
+        )
+
+    if "is_active" in changes and changes["is_active"] is None:
+        raise HTTPException(
+            status_code=422,
+            detail="O estado ativo não pode ser nulo.",
+        )
+
+    for field, value in changes.items():
+        setattr(party, field, value)
+
+    try:
+        db.commit()
+        db.refresh(party)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Já existe um registo com esse NIF nesta empresa.",
+        )
+
+    return party
+
+
+@app.patch(
+    f"{settings.api_v1_prefix}/organizations/{{organization_id}}/customers/{{customer_id}}",
+    response_model=CustomerRead,
+)
+def update_customer(
+    organization_id: int,
+    customer_id: int,
+    payload: CustomerUpdate,
+    membership: Membership = Depends(get_active_membership),
+    db: Session = Depends(get_db),
+):
+    return update_business_party(
+        Customer,
+        customer_id,
+        organization_id,
+        payload,
+        membership,
+        db,
+    )
+
+
+@app.patch(
+    f"{settings.api_v1_prefix}/organizations/{{organization_id}}/suppliers/{{supplier_id}}",
+    response_model=SupplierRead,
+)
+def update_supplier(
+    organization_id: int,
+    supplier_id: int,
+    payload: SupplierUpdate,
+    membership: Membership = Depends(get_active_membership),
+    db: Session = Depends(get_db),
+):
+    return update_business_party(
+        Supplier,
+        supplier_id,
+        organization_id,
+        payload,
+        membership,
+        db,
+    )
